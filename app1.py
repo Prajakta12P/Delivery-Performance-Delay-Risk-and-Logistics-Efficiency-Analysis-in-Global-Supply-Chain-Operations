@@ -6,7 +6,7 @@ import requests
 import zipfile
 
 # Load Dataset
-df = pd.read_csv("APL_Logistics.csv", encoding='latin1')
+#df = pd.read_csv("APL_Logistics.csv", encoding='latin1')
 
 zip_url = "https://github.com/Prajakta12P/Delivery-Performance-Delay-Risk-and-Logistics-Efficiency-Analysis-in-Global-Supply-Chain-Operations/blob/main/APL_Logistics12.zip"
 
