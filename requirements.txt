@@ -1,8 +1,7 @@
+streamlit
 pandas
 numpy
 matplotlib
 seaborn
-jupyter
-ipykernel
-streamlit
+plotly
 requests
