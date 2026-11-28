@@ -33,7 +33,6 @@ def load_data():
 
     with zipfile.ZipFile(io.BytesIO(response.content), "r") as zip_ref:
 
-        # Find CSV file inside ZIP
         csv_files = [
             name for name in zip_ref.namelist()
             if name.lower().endswith(".csv")
@@ -41,8 +40,6 @@ def load_data():
 
         if not csv_files:
             raise ValueError("No CSV file found inside ZIP!")
-
-        st.write("Dataset file:", csv_files[0])
 
         with zip_ref.open(csv_files[0]) as file:
             data = pd.read_csv(file, encoding="latin1")
@@ -52,71 +49,208 @@ def load_data():
 
 try:
     df = load_data()
+
 except Exception as e:
-    st.error(f"Error loading dataset: {e}")
+    st.error(f"Dataset loading error: {e}")
     st.stop()
 
 
 # ==========================================
-# 3. DATA PREPROCESSING
+# 3. CLEAN COLUMN NAMES
 # ==========================================
 
+df.columns = df.columns.astype(str).str.strip()
+
+# Remove accidental duplicate spaces
+df.columns = df.columns.str.replace(r"\s+", " ", regex=True)
+
+# Display actual column names for verification
+with st.expander("View Dataset Column Names"):
+    st.write(df.columns.tolist())
+
+# ==========================================
+# 4. IDENTIFY REQUIRED COLUMNS
+# ==========================================
+
+# Normalize column names for matching
+def normalize_column(name):
+    return "".join(
+        ch.lower() for ch in name
+        if ch.isalnum()
+    )
+
+
+column_lookup = {
+    normalize_column(col): col
+    for col in df.columns
+}
+
+
+def find_column(possible_names):
+
+    for name in possible_names:
+
+        key = normalize_column(name)
+
+        if key in column_lookup:
+            return column_lookup[key]
+
+    return None
+
+
+real_days_col = find_column([
+    "Days for shipping (real)"
+])
+
+scheduled_days_col = find_column([
+    "Days for shipment (scheduled)"
+])
+
+date_col = find_column([
+    "order date (DateOrders)",
+    "Order Date (DateOrders)",
+    "order date",
+    "Order Date"
+])
+
+shipping_col = find_column(["Shipping Mode"])
+market_col = find_column(["Market"])
+region_col = find_column(["Order Region"])
+segment_col = find_column(["Customer Segment"])
+risk_col = find_column(["Late_delivery_risk"])
+country_col = find_column(["Order Country"])
+
+required_columns = {
+    "Actual shipping days": real_days_col,
+    "Scheduled shipping days": scheduled_days_col,
+    "Order date": date_col,
+    "Shipping Mode": shipping_col,
+    "Market": market_col,
+    "Order Region": region_col,
+    "Customer Segment": segment_col,
+    "Late Delivery Risk": risk_col,
+    "Order Country": country_col
+}
+
+missing = [
+    name for name, col in required_columns.items()
+    if col is None
+]
+
+if missing:
+    st.error("Some required dataset columns are missing:")
+    st.write(missing)
+    st.write("Actual columns available:", df.columns.tolist())
+    st.stop()
+
+
+# ==========================================
+# 5. DATA PREPROCESSING
+# ==========================================
+
+df[date_col] = pd.to_datetime(
+    df[date_col],
+    errors="coerce"
+)
+
+df[real_days_col] = pd.to_numeric(
+    df[real_days_col],
+    errors="coerce"
+)
+
+df[scheduled_days_col] = pd.to_numeric(
+    df[scheduled_days_col],
+    errors="coerce"
+)
+
+df[risk_col] = pd.to_numeric(
+    df[risk_col],
+    errors="coerce"
+)
+
 df["Delivery Gap"] = (
-    df["Days for shipping (real)"]
-    - df["Days for shipment (scheduled)"]
+    df[real_days_col] - df[scheduled_days_col]
 )
 
 def delivery_status(gap):
 
-    if gap < 0:
+    if pd.isna(gap):
+        return "Unknown"
+
+    elif gap < 0:
         return "Early"
+
     elif gap == 0:
         return "On-time"
+
     else:
         return "Delayed"
 
 
-df["Delivery Category"] = df["Delivery Gap"].apply(delivery_status)
-
-df["order date (DateOrders)"] = pd.to_datetime(
-    df["order date (DateOrders)"],
-    errors="coerce"
+df["Delivery Category"] = df["Delivery Gap"].apply(
+    delivery_status
 )
 
+df = df.dropna(subset=[date_col])
+
+if df.empty:
+    st.error("No valid order dates found in the dataset.")
+    st.stop()
+
+
 # ==========================================
-# 4. SIDEBAR FILTERS
+# 6. SIDEBAR FILTERS
 # ==========================================
 
 st.sidebar.title("🔍 Dashboard Filters")
 
+shipping_options = sorted(
+    df[shipping_col].dropna().unique().tolist()
+)
+
+market_options = sorted(
+    df[market_col].dropna().unique().tolist()
+)
+
+region_options = sorted(
+    df[region_col].dropna().unique().tolist()
+)
+
+segment_options = sorted(
+    df[segment_col].dropna().unique().tolist()
+)
+
 shipping_mode = st.sidebar.multiselect(
     "Select Shipping Mode",
-    options=sorted(df["Shipping Mode"].dropna().unique()),
-    default=sorted(df["Shipping Mode"].dropna().unique())
+    shipping_options,
+    default=shipping_options
 )
 
 market = st.sidebar.multiselect(
     "Select Market",
-    options=sorted(df["Market"].dropna().unique()),
-    default=sorted(df["Market"].dropna().unique())
+    market_options,
+    default=market_options
 )
 
 region = st.sidebar.multiselect(
     "Select Order Region",
-    options=sorted(df["Order Region"].dropna().unique()),
-    default=sorted(df["Order Region"].dropna().unique())
+    region_options,
+    default=region_options
 )
 
 customer_segment = st.sidebar.multiselect(
     "Select Customer Segment",
-    options=sorted(df["Customer Segment"].dropna().unique()),
-    default=sorted(df["Customer Segment"].dropna().unique())
+    segment_options,
+    default=segment_options
 )
 
-# Date selector
 
-min_date = df["order date (DateOrders)"].min().date()
-max_date = df["order date (DateOrders)"].max().date()
+# ==========================================
+# 7. DATE FILTER
+# ==========================================
+
+min_date = df[date_col].min().date()
+max_date = df[date_col].max().date()
 
 date_range = st.sidebar.date_input(
     "Select Date Range",
@@ -125,51 +259,54 @@ date_range = st.sidebar.date_input(
     max_value=max_date
 )
 
+
 # ==========================================
-# 5. APPLY ALL FILTERS
+# 8. APPLY ALL FILTERS
 # ==========================================
 
 filtered_df = df[
-    (df["Shipping Mode"].isin(shipping_mode)) &
-    (df["Market"].isin(market)) &
-    (df["Order Region"].isin(region)) &
-    (df["Customer Segment"].isin(customer_segment))
+    df[shipping_col].isin(shipping_mode) &
+    df[market_col].isin(market) &
+    df[region_col].isin(region) &
+    df[segment_col].isin(customer_segment)
 ].copy()
 
-# Apply date filter only when both dates are selected
 
 if len(date_range) == 2:
 
     start_date, end_date = date_range
 
     filtered_df = filtered_df[
-        (filtered_df["order date (DateOrders)"].dt.date >= start_date) &
-        (filtered_df["order date (DateOrders)"].dt.date <= end_date)
-    ]
+        (filtered_df[date_col].dt.date >= start_date) &
+        (filtered_df[date_col].dt.date <= end_date)
+    ].copy()
+
 
 st.subheader("Filtered Dataset")
 
 st.write("Total Records:", len(filtered_df))
 
 if filtered_df.empty:
-    st.warning("No data available for the selected filters.")
+
+    st.warning("No records found. Please change your filters.")
     st.stop()
 
+
 # ==========================================
-# 6. KEY PERFORMANCE INDICATORS
+# 9. KEY PERFORMANCE INDICATORS
 # ==========================================
 
 st.header("📊 Key Performance Indicators")
 
 total_orders = len(filtered_df)
 
-on_time = len(
-    filtered_df[filtered_df["Delivery Category"] == "On-time"]
-)
+on_time = (
+    filtered_df["Delivery Category"] == "On-time"
+).sum()
 
-late = len(
-    filtered_df[filtered_df["Delivery Category"] == "Delayed"]
-)
+late = (
+    filtered_df["Delivery Category"] == "Delayed"
+).sum()
 
 avg_delay = filtered_df["Delivery Gap"].mean()
 
@@ -188,8 +325,9 @@ col4.metric("Average Delivery Gap", f"{avg_delay:.2f} Days")
 
 st.divider()
 
+
 # ==========================================
-# 7. DELIVERY STATUS ANALYSIS
+# 10. DELIVERY STATUS ANALYSIS
 # ==========================================
 
 st.subheader("On-Time vs Late Delivery")
@@ -207,37 +345,41 @@ ax.set_ylabel("Orders")
 st.pyplot(fig)
 plt.close(fig)
 
+
 # ==========================================
-# 8. LATE DELIVERY RISK DISTRIBUTION
+# 11. LATE DELIVERY RISK
 # ==========================================
 
 st.subheader("Late Delivery Risk Distribution")
 
-risk = filtered_df["Late_delivery_risk"].value_counts().sort_index()
+risk = filtered_df[risk_col].value_counts().sort_index()
 
-risk_labels = {
-    0: "No Risk",
-    1: "Late Risk"
-}
+if not risk.empty:
 
-labels = [risk_labels.get(x, str(x)) for x in risk.index]
+    labels = [
+        "No Risk" if x == 0
+        else "Late Risk" if x == 1
+        else str(x)
+        for x in risk.index
+    ]
 
-fig, ax = plt.subplots(figsize=(5, 5))
+    fig, ax = plt.subplots(figsize=(5, 5))
 
-ax.pie(
-    risk.values,
-    labels=labels,
-    autopct="%1.1f%%",
-    startangle=90
-)
+    ax.pie(
+        risk.values,
+        labels=labels,
+        autopct="%1.1f%%",
+        startangle=90
+    )
 
-ax.set_title("Late Delivery Risk")
+    ax.set_title("Late Delivery Risk")
 
-st.pyplot(fig)
-plt.close(fig)
+    st.pyplot(fig)
+    plt.close(fig)
+
 
 # ==========================================
-# 9. DELIVERY GAP DISTRIBUTION
+# 12. DELIVERY GAP DISTRIBUTION
 # ==========================================
 
 st.subheader("Delivery Gap Distribution")
@@ -258,8 +400,9 @@ ax.set_ylabel("Frequency")
 st.pyplot(fig)
 plt.close(fig)
 
+
 # ==========================================
-# 10. DELAY SCORECARD
+# 13. DELAY SCORECARD
 # ==========================================
 
 st.subheader("Average Delay Scorecard")
@@ -281,14 +424,15 @@ col3.metric(
     f"{filtered_df['Delivery Gap'].mean():.2f} Days"
 )
 
+
 # ==========================================
-# 11. SHIPPING MODE COMPARISON
+# 14. SHIPPING MODE COMPARISON
 # ==========================================
 
 st.header("🚚 Shipping Mode Comparison")
 
 shipping_delay = (
-    filtered_df.groupby("Shipping Mode")["Delivery Gap"]
+    filtered_df.groupby(shipping_col)["Delivery Gap"]
     .mean()
     .sort_values(ascending=False)
 )
@@ -305,14 +449,15 @@ ax.grid(axis="y", linestyle="--", alpha=0.5)
 st.pyplot(fig)
 plt.close(fig)
 
+
 # ==========================================
-# 12. SLA COMPLIANCE BY SHIPPING MODE
+# 15. SLA COMPLIANCE
 # ==========================================
 
 st.subheader("SLA Compliance by Shipping Mode")
 
 sla = (
-    filtered_df.groupby("Shipping Mode")["Late_delivery_risk"]
+    filtered_df.groupby(shipping_col)[risk_col]
     .mean() * 100
 ).sort_values()
 
@@ -328,14 +473,15 @@ ax.grid(axis="y", linestyle="--", alpha=0.5)
 st.pyplot(fig)
 plt.close(fig)
 
+
 # ==========================================
-# 13. DELIVERY STATUS BY SHIPPING MODE
+# 16. DELIVERY STATUS BY SHIPPING MODE
 # ==========================================
 
 st.subheader("Delivery Status by Shipping Mode")
 
 status = pd.crosstab(
-    filtered_df["Shipping Mode"],
+    filtered_df[shipping_col],
     filtered_df["Delivery Category"]
 )
 
@@ -351,14 +497,15 @@ ax.legend(title="Delivery Category")
 st.pyplot(fig)
 plt.close(fig)
 
+
 # ==========================================
-# 14. REGIONAL ANALYSIS
+# 17. REGIONAL ANALYSIS
 # ==========================================
 
 st.header("🌍 Regional & Market Analysis")
 
 region_delay = (
-    filtered_df.groupby("Order Region")["Delivery Gap"]
+    filtered_df.groupby(region_col)["Delivery Gap"]
     .mean()
     .sort_values(ascending=False)
 )
@@ -375,12 +522,13 @@ ax.grid(axis="y", linestyle="--", alpha=0.5)
 st.pyplot(fig)
 plt.close(fig)
 
+
 # ==========================================
-# 15. MARKET-WISE LOGISTICS EFFICIENCY
+# 18. MARKET ANALYSIS
 # ==========================================
 
 market_delay = (
-    filtered_df.groupby("Market")["Delivery Gap"]
+    filtered_df.groupby(market_col)["Delivery Gap"]
     .mean()
     .sort_values(ascending=False)
 )
@@ -397,14 +545,15 @@ ax.grid(axis="y", linestyle="--", alpha=0.5)
 st.pyplot(fig)
 plt.close(fig)
 
+
 # ==========================================
-# 16. TOP 10 COUNTRIES WITH HIGHEST DELAY
+# 19. TOP 10 COUNTRIES WITH HIGHEST DELAY
 # ==========================================
 
 st.subheader("Top 10 Countries with Highest Delay")
 
 country_delay = (
-    filtered_df.groupby("Order Country")["Delivery Gap"]
+    filtered_df.groupby(country_col)["Delivery Gap"]
     .mean()
     .sort_values(ascending=False)
     .head(10)
@@ -422,8 +571,9 @@ ax.grid(axis="y", linestyle="--", alpha=0.5)
 st.pyplot(fig)
 plt.close(fig)
 
+
 # ==========================================
-# 17. MARKET VS SHIPPING MODE HEATMAP
+# 20. MARKET VS SHIPPING MODE HEATMAP
 # ==========================================
 
 st.subheader("Market vs Shipping Mode Heatmap")
@@ -431,8 +581,8 @@ st.subheader("Market vs Shipping Mode Heatmap")
 heatmap = pd.pivot_table(
     filtered_df,
     values="Delivery Gap",
-    index="Market",
-    columns="Shipping Mode",
+    index=market_col,
+    columns=shipping_col,
     aggfunc="mean"
 )
 
@@ -457,14 +607,15 @@ ax.set_title("Average Delivery Gap Heatmap")
 st.pyplot(fig)
 plt.close(fig)
 
+
 # ==========================================
-# 18. CUSTOMER SEGMENT ANALYSIS
+# 21. CUSTOMER SEGMENT ANALYSIS
 # ==========================================
 
 st.subheader("Customer Segment-wise Delivery Performance")
 
 customer_delay = (
-    filtered_df.groupby("Customer Segment")["Delivery Gap"]
+    filtered_df.groupby(segment_col)["Delivery Gap"]
     .mean()
     .sort_values(ascending=False)
 )
@@ -481,16 +632,16 @@ ax.grid(axis="y", linestyle="--", alpha=0.5)
 st.pyplot(fig)
 plt.close(fig)
 
+
 # ==========================================
-# 19. FILTERED DATA TABLE
+# 22. FILTERED DATA TABLE
 # ==========================================
 
 st.header("📋 Filtered Order Details")
 
-st.dataframe(filtered_df, use_container_width=True)
-
-# ==========================================
-# END OF DASHBOARD
-# ==========================================
+st.dataframe(
+    filtered_df,
+    use_container_width=True
+)
 
 st.success("Dashboard loaded successfully!")
