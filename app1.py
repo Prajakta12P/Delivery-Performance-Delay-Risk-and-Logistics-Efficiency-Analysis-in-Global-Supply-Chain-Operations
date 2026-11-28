@@ -109,7 +109,12 @@ def get_col(name):
 
 real_col = get_col("Days for shipping (real)")
 scheduled_col = get_col("Days for shipment (scheduled)")
-date_col = get_col("order date (DateOrders)")
+date_col = (
+    get_col("order date (DateOrders)")
+    or get_col("Order Date")
+    or get_col("DateOrders")
+    or get_col("order date")
+)
 shipping_col = get_col("Shipping Mode")
 market_col = get_col("Market")
 region_col = get_col("Order Region")
