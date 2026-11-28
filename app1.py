@@ -250,7 +250,19 @@ if len(date_range) == 2:
         (filtered_df[date_col].dt.date >= start_date) &
         (filtered_df[date_col].dt.date <= end_date)
     ].copy()
+# DEBUG: CHECK DASHBOARD EXECUTION
 
+st.success("Dataset loaded successfully!")
+
+st.write("Total filtered records:", len(filtered_df))
+
+st.header("📊 DASHBOARD STARTED")
+
+st.write("KPI section reached")
+
+if filtered_df.empty:
+    st.warning("No data available. Change your filters.")
+    st.stop()
 
 st.sidebar.divider()
 st.sidebar.info(
@@ -312,6 +324,22 @@ st.divider()
 # ==========================================
 # 9. DELIVERY STATUS ANALYSIS
 # ==========================================
+
+st.subheader("Delivery Performance Test Chart")
+
+status = filtered_df["Delivery Category"].value_counts()
+
+fig, ax = plt.subplots(figsize=(8, 5))
+
+ax.bar(status.index, status.values, color="skyblue")
+
+ax.set_title("Delivery Performance")
+ax.set_xlabel("Delivery Status")
+ax.set_ylabel("Number of Orders")
+
+st.pyplot(fig)
+
+plt.close(fig)
 
 st.subheader("📦 On-Time vs Late Delivery")
 
