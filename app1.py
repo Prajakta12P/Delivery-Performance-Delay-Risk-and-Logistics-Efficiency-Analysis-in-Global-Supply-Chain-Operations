@@ -19,39 +19,50 @@ st.subheader(
 
 # ---------------- DATA LOADING ----------------
 
+
+# ---------------- DATA LOADING ----------------
+
+import os
+
 @st.cache_data
-def load_data(file):
-    if file.name.endswith(".zip"):
-        with zipfile.ZipFile(file) as z:
+def load_data():
+    dataset_path = "APL_Logistics12.zip"
+
+    if not os.path.exists(dataset_path):
+        raise FileNotFoundError(
+            f"Dataset not found: {dataset_path}"
+        )
+
+    if dataset_path.endswith(".zip"):
+        with zipfile.ZipFile(dataset_path) as z:
+
             csv_files = [
                 f for f in z.namelist()
                 if f.lower().endswith(".csv")
             ]
+
             if not csv_files:
                 raise ValueError("No CSV file found in ZIP.")
+
             frames = [
                 pd.read_csv(z.open(f), low_memory=False)
                 for f in csv_files
             ]
+
             return pd.concat(frames, ignore_index=True)
 
-    return pd.read_csv(file, low_memory=False)
+    return pd.read_csv(dataset_path, low_memory=False)
 
-
-uploaded_file = st.sidebar.file_uploader(
-    "Upload APL Logistics Dataset",
-    type=["csv", "zip"]
-)
-
-if uploaded_file is None:
-    st.info("Upload APL_Logistics12.zip or a CSV file to start.")
-    st.stop()
 
 try:
-    df = load_data(uploaded_file)
+    df = load_data()
+
+    st.success("APL Logistics Dataset Loaded Successfully!")
+
 except Exception as e:
     st.error(f"Unable to load dataset: {e}")
     st.stop()
+
 
 # ---------------- DATA CLEANING ----------------
 
